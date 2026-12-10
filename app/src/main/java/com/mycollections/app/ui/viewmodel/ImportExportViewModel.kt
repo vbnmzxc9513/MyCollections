@@ -127,11 +127,15 @@ class ImportExportViewModel(
                     refreshBackups()
                 }
                 .onFailure { ex ->
-                    _uiState.update {
-                        it.copy(
-                            statusBanner = "Google 登入未完成（${ex.localizedMessage ?: "請確認已於 Google Cloud Console 設定 Android OAuth Client ID"}）"
-                        )
+                    val statusCode = (ex as? com.google.android.gms.common.api.ApiException)?.statusCode
+                    val friendlyMsg = when (statusCode) {
+                        10 -> "Google 登入失敗（錯誤 10 / DEVELOPER_ERROR）：請確認已在 Google Cloud Console 建立 Android OAuth 2.0 用戶端 ID，且「套件名稱」與下方顯示的「SHA-1」完全一致（設定完成後需等 1～3 分鐘生效）。"
+                        12500 -> "Google 登入失敗（錯誤 12500）：請確認 Google Cloud Console 的「OAuth 同意畫面」已設定並將您的 Gmail 加入「測試使用者」。"
+                        12501 -> "已取消 Google 登入。"
+                        7 -> "目前無網路連線，請確認網路後再試。"
+                        else -> "Google 登入未完成（${ex.localizedMessage ?: "未知錯誤"}）"
                     }
+                    _uiState.update { it.copy(statusBanner = friendlyMsg) }
                 }
         }
     }

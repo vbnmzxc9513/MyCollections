@@ -26,7 +26,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
@@ -63,10 +63,16 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk MyCollections-latest.apk
           SHORT_SHA="${GITHUB_SHA::7}"
           cp app/build/outputs/apk/debug/app-debug.apk "MyCollections-${SHORT_SHA}.apk"
-          SHA1=$(keytool -printcert -jarfile MyCollections-latest.apk | grep -E "SHA1:" | head -n 1 | awk '{print $2}' || echo "N/A")
+          APKSIGNER=$(ls -1 "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$APKSIGNER" ]; then
+            RAW_SHA1=$("$APKSIGNER" verify --print-certs MyCollections-latest.apk | grep -m 1 "SHA-1 digest:" | awk '{print $NF}' | tr '[:lower:]' '[:upper:]')
+            SHA1=$(echo "$RAW_SHA1" | sed 's/../&:/g;s/:$//')
+          else
+            SHA1="N/A"
+          fi
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
-          echo "sha1=${SHA1}" >> "$GITHUB_OUTPUT"
-          echo "APK SHA-1: ${SHA1}"
+          echo "sha1=${SHA1:-N/A}" >> "$GITHUB_OUTPUT"
+          echo "APK SHA-1: ${SHA1:-N/A}"
 
       - name: Upload APK as workflow artifact
         uses: actions/upload-artifact@v4
