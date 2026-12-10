@@ -24,14 +24,15 @@ sealed class TokenResult {
 
 /**
  * Handles Google Sign-In and OAuth2 access tokens for visible Google Drive folder access.
- * Uses full Drive scope so both the app and external assistants can read/write
- * My Drive/MyCollections/collections.json (never appDataFolder).
+ * Uses `drive.file` (non-sensitive scope, suitable for public distribution without CASA audit):
+ * creates and syncs the visible folder `My Drive/MyCollections/collections.json` and
+ * `collections.csv` (never hidden `appDataFolder`) without requesting access to unrelated user files.
  */
 @Suppress("DEPRECATION")
 class GoogleAuthManager(private val context: Context) {
 
     companion object {
-        const val DRIVE_SCOPE = "https://www.googleapis.com/auth/drive"
+        const val DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
     }
 
     private val signInClient: GoogleSignInClient by lazy {
