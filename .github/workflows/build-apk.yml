@@ -40,9 +40,10 @@ jobs:
         shell: bash
         run: |
           if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            mkdir -p "$HOME/.android"
-            echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
-            echo "Restored fixed debug keystore from DEBUG_KEYSTORE_BASE64 secret."
+            KS_PATH="${RUNNER_TEMP}/fixed-debug.keystore"
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > "$KS_PATH"
+            echo "CI_DEBUG_KEYSTORE_FILE=${KS_PATH}" >> "$GITHUB_ENV"
+            echo "Restored fixed debug keystore to ${KS_PATH}"
           else
             echo "DEBUG_KEYSTORE_BASE64 secret not set; Gradle will use default debug keystore."
           fi
