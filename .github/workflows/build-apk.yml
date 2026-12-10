@@ -1,0 +1,119 @@
+name: Build & Update Latest APK
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Test & Build APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore fixed debug keystore (if secret configured)
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        shell: bash
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            mkdir -p "$HOME/.android"
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
+            echo "Restored fixed debug keystore from DEBUG_KEYSTORE_BASE64 secret."
+          else
+            echo "DEBUG_KEYSTORE_BASE64 secret not set; Gradle will use default debug keystore."
+          fi
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Run unit tests
+        run: ./gradlew testDebugUnitTest --stacktrace
+
+      - name: Build Debug APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Prepare APK and inspect SHA-1
+        id: apk
+        shell: bash
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk MyCollections-latest.apk
+          SHORT_SHA="${GITHUB_SHA::7}"
+          cp app/build/outputs/apk/debug/app-debug.apk "MyCollections-${SHORT_SHA}.apk"
+          SHA1=$(keytool -printcert -jarfile MyCollections-latest.apk | grep -E "SHA1:" | head -n 1 | awk '{print $2}' || echo "N/A")
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "sha1=${SHA1}" >> "$GITHUB_OUTPUT"
+          echo "APK SHA-1: ${SHA1}"
+
+      - name: Upload APK as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MyCollections-apk-${{ steps.apk.outputs.short_sha }}
+          path: |
+            MyCollections-latest.apk
+            MyCollections-${{ steps.apk.outputs.short_sha }}.apk
+          retention-days: 30
+
+      - name: Update rolling 'latest' GitHub Release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHORT_SHA: ${{ steps.apk.outputs.short_sha }}
+          APK_SHA1: ${{ steps.apk.outputs.sha1 }}
+        shell: bash
+        run: |
+          BUILD_TIME=$(TZ=Asia/Taipei date "+%Y-%m-%d %H:%M:%S (UTC+8)")
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+
+          cat <<EOF > release_notes.md
+          自動建置的最新版本 APK（來源分支：\`main\`）。
+
+          - **Commit**: \`${SHORT_SHA}\` — ${COMMIT_MSG}
+          - **建置時間**: ${BUILD_TIME}
+          - **APK SHA-1**: \`${APK_SHA1}\`
+
+          ### 下載安裝
+          直接下載下方 \`MyCollections-latest.apk\` 安裝至 Android 手機。
+          > 提示：若需要每次 CI 建置保持相同簽章（方便直接覆蓋升級且維持 Google Drive OAuth SHA-1 不變），請於 Repo Settings → Secrets 加入 \`DEBUG_KEYSTORE_BASE64\`（詳見 \`SETUP_GOOGLE_DRIVE.md\`）。
+          EOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f latest "${GITHUB_SHA}"
+          git push -f origin refs/tags/latest
+
+          if gh release view latest >/dev/null 2>&1; then
+            gh release edit latest \
+              --title "Latest APK (${SHORT_SHA})" \
+              --notes-file release_notes.md \
+              --latest
+            gh release upload latest MyCollections-latest.apk --clobber
+          else
+            gh release create latest MyCollections-latest.apk \
+              --title "Latest APK (${SHORT_SHA})" \
+              --notes-file release_notes.md \
+              --latest
+          fi
